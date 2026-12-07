@@ -14,3 +14,7 @@ A few resources to get you started if this is your first Flutter project:
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
+
+## CI validation
+
+Frontend-only pull requests run Flutter analysis, Flutter tests and Compose configuration validation. Backend API changes and changes outside module directories run the complete CI suite. Pushes to main or dev and manual CI runs also run the complete suite.
