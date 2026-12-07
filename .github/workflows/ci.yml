@@ -28,10 +28,17 @@ permissions:
   contents: read
 
 jobs:
+  impact:
+    uses: 1wxxk/github-workflows/.github/workflows/module-impact.yml@71fe0407e920ec9800ad79024549b3ab108355c2
+    with:
+      modules: '[{"name":"backend","directory":"backend","depends_on":[]},{"name":"frontend","directory":"frontend","depends_on":["backend"]}]'
+
   # ────────────────────────────────────────────────────────────
   # 1) 백엔드 테스트 — 이 잡이 실패하면 빌드도 이미지도 만들지 않는다
   # ────────────────────────────────────────────────────────────
   backend-test:
+    needs: impact
+    if: contains(fromJSON(needs.impact.outputs.matrix).module, 'backend')
     name: Backend 테스트
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -201,6 +208,8 @@ jobs:
   # 5) Flutter 정적 분석 + 테스트
   # ────────────────────────────────────────────────────────────
   frontend:
+    needs: impact
+    if: contains(fromJSON(needs.impact.outputs.matrix).module, 'frontend')
     name: Frontend 분석·테스트
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -226,3 +235,40 @@ jobs:
       - name: 테스트 실행
         working-directory: frontend
         run: flutter test
+
+
+  # Stable aggregate check. Only proven module exclusions may be skipped.
+  gate:
+    name: NEMO CI gate
+    if: always()
+    needs: [impact, backend-test, backend-build, docker-image, compose-config, frontend]
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Verify selected modules and always-required Compose check
+        env:
+          IMPACT: ${{ needs.impact.result }}
+          MATRIX: ${{ needs.impact.outputs.matrix }}
+          BACKEND_TEST: ${{ needs.backend-test.result }}
+          BACKEND_BUILD: ${{ needs.backend-build.result }}
+          DOCKER_IMAGE: ${{ needs.docker-image.result }}
+          COMPOSE: ${{ needs.compose-config.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          if os.environ["IMPACT"] != "success":
+              raise SystemExit("Module classification failed")
+          selected = json.loads(os.environ["MATRIX"])["module"]
+          if selected not in (["frontend"], ["backend", "frontend"]):
+              raise SystemExit("Unexpected module selection")
+          backend = "success" if "backend" in selected else "skipped"
+          for job in ("BACKEND_TEST", "BACKEND_BUILD", "DOCKER_IMAGE"):
+              if os.environ[job] != backend:
+                  raise SystemExit(f"{job}: unexpected {os.environ[job]}")
+          for job in ("COMPOSE", "FRONTEND"):
+              if os.environ[job] != "success":
+                  raise SystemExit(f"{job}: unexpected {os.environ[job]}")
+          print("Selected modules and required checks verified")
+          PY
